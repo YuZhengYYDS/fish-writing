@@ -1,0 +1,42 @@
+\documentclass[11pt]{article}
+\input{fish-review}
+\usepackage[hidelinks]{hyperref}
+\title{When Two Second Places Beat a First}
+\author{Fish Writing \quad / \quad Worked example}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Question}
+Can a document that ranks second on both lists beat the winner of one list?
+We compare two documents under reciprocal rank fusion (RRF).
+\green{The example isolates the cost of a low rank on the second list.}
+
+\section{Calculation}
+RRF assigns a document at rank $r$ a contribution of $1/(k+r)$ from each
+list~\cite{cormack2009rrf}.
+We set $k=60$ and sum the two contributions.
+
+\begin{table}[ht]
+  \centering
+  \begin{tabular}{lrrl}
+    \hline
+    Document & Rank on list 1 & Rank on list 2 & RRF score \\
+    \hline
+    A & 2 & 2  & $2/62 \approx 0.03226$ \\
+    B & 1 & 10 & $1/61 + 1/70 \approx 0.03068$ \\
+    \hline
+  \end{tabular}
+  \caption{\green{RRF scores for two illustrative rankings at $k=60$.
+  Higher scores indicate a better fused rank.}}
+  \label{tab:scores}
+\end{table}
+
+\section{Interpretation}
+\green{Document A wins by about $0.00158$ (Table~\ref{tab:scores}).
+The loss from rank 2 to rank 10 exceeds the gain from rank 2 to rank 1.}
+This calculation concerns only the two rankings in the example.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

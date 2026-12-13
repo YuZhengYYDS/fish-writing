@@ -1,0 +1,10 @@
+% Load in the preamble, once. Skip this file if the template owns \green.
+\usepackage{xcolor}
+\definecolor{FishReviewGreen}{RGB}{0,112,64}
+\DeclareRobustCommand{\green}[1]{\textcolor{FishReviewGreen}{#1}}
+% Strip color commands from PDF bookmarks when hyperref is present.
+\AtBeginDocument{%
+  \ifdefined\pdfstringdefDisableCommands
+    \pdfstringdefDisableCommands{\def\green#1{#1}}%
+  \fi
+}
