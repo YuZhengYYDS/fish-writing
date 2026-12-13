@@ -1,6 +1,6 @@
 ---
 name: fish-writing
-description: 在 LaTeX 论文仓库中协作写作和逐轮审稿。用于 Gemini 与 ChatGPT / Codex 接力、制定 WRITING_GUIDE.md、梳理论文逻辑、用 \green 和 Git 审阅修订、保护已确认的黑字、检查 PDF 寡行或逐条核查引用。Use for LaTeX manuscript planning, tracked revisions, PDF review and independent citation audits.
+description: 在 LaTeX 论文仓库中协作写作和逐轮审稿。用于 Antigravity CLI (agy) 调用 Gemini 与 GPT / Codex 自动往返审稿、并行独立核查引用、制定 WRITING_GUIDE.md、梳理论文逻辑、用 \green 和 Git 审阅修订、保护已确认的黑字、检查 PDF 寡行或逐条核查引用。Use for LaTeX manuscript planning, tracked revisions, PDF review and independent citation audits.
 ---
 
 # fish-writing
@@ -8,6 +8,15 @@ description: 在 LaTeX 论文仓库中协作写作和逐轮审稿。用于 Gemin
 根据用户要求选择当前阶段。只做诊断时保持只读。只查引用或版面时直接进入相应步骤。沿用论文语言和投稿模板。下文 `$SKILL` 是这份 `SKILL.md` 所在的绝对目录，命令在论文根目录执行。
 
 用户想先体验时，运行 `python3 "$SKILL/scripts/init.py" --demo fish-demo` 在空目录里生成可编译示例。示例含一条真实参考文献和三处待审修改。
+
+## 在 Antigravity 或 Codex 自动协作
+
+当用户要求双模型来回审稿、独立核查引用或免手动交接时，读[自动协作指南](references/automation.md)。使用 Antigravity 的 `agy` 调用 Gemini，使用 `codex exec` 调用 GPT。按任务运行下列步骤，自己选择本轮新目录和文件，直接处理输出，无需让用户在模型间复制内容。
+
+1. 首次使用或连接异常时运行 `python3 "$SKILL/scripts/auto.py" doctor`。识别主文、各章节与补充材料。只选取授权交给两方的文件。指定的整份书目都会发出，必要时先提取允许发送的条目。
+2. 审稿前完成下文的规则与论证准备。运行 `python3 "$SKILL/scripts/auto.py" review audit/review-01 --source main.tex --rounds 2`，多文件重复 `--source`。依任务添加 `--focus`、`--bib`。读 `REPORT.md` 和各轮记录，核实建议。只审稿时不回写。要求改稿时由当前助手按下文标绿、编译、检查差异，作者保留最终决定权。
+3. 独立核查时编译最新版本，运行 `python3 "$SKILL/scripts/auto.py" audit audit/refs-01 --source main.tex --aux main.aux --bbl main.bbl --bib refs.bib`。按实际范围重复各输入参数。保持双方盲查，不发送历轮意见。自动读取三表和原始证据，优先自行查明冲突。材料不足时尽可能取得可分享的原文片段，用 `--evidence` 在新目录复核。仍有未决项则按键列出原因。
+4. 任何一方失败都不能代填或自称已完成双审。保留已有结果，说明具体失败环节。只在用户要求手动协作或无法使用自动流程时采用下文的手动交接说明。
 
 ## 先定规则与论证
 
@@ -20,7 +29,7 @@ description: 在 LaTeX 论文仓库中协作写作和逐轮审稿。用于 Gemin
 
 - [本地编译与预览](references/local-latex.md)说明如何接入 `assets/fish-review.tex`。沿用已有兼容宏。每段新写或替换的可见文字，包括标题、图注、表格、公式和新引文，都用 `\green{...}` 标出。已有绿字在原标记内修改。按自然段拆开，不嵌套。纯删除、结构改动、图片和书目元数据另列，并在 Git 中逐项核对。
 - **黑字默认冻结。** 仅对确实存在的语法、逻辑或事实错误做最小修正，记下位置、原文、理由和依据，将替换内容标绿。不要借润色、统一措辞或修版重写正确黑字。作者另有明确指令时按给定范围执行。
-- [逐轮审阅与交接](references/review.md)给出两模型分工、差异检查和批准命令。每轮只设一位写入者，另一位对同一版本只读复核。合并意见后重新编译，看 PDF、日志、`git diff` 和绿字清单。反馈具体页码和源文件行号。缺少另一模型时准备交接材料，明确标为待复核。
+- [逐轮审阅与交接](references/review.md)给出两模型分工、差异检查和批准命令。每轮只设一位写入者，另一位对同一版本只读复核。合并意见后重新编译，看 PDF、日志、`git diff` 和绿字清单。反馈具体页码和源文件行号。缺少另一模型时明确标为待复核。
 - **只有作者明确确认的版本和片段才能去绿。** 先预览，再按编号移除对应包裹。其余保持绿色。确认后重新编译并核对文字、公式、引用和分页。不得通过隐藏颜色、全局替换或改宏来假装已审完。
 
 ## 收尾与交付

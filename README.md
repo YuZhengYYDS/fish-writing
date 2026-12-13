@@ -1,8 +1,8 @@
 # fish-writing
 
-让 Gemini 和 ChatGPT / Codex 在同一份 LaTeX 稿件上协作。**新增内容标绿，作者逐处确认，正确的黑字保持原样。** PDF 展示阅读效果，Git 记录改写、删除和漏标，两个模型分别核查引用。
+在 **Antigravity** 或 **Codex** 里发起任务，Gemini 和 GPT 自动往返审稿、独立核查引用。**新增内容标绿，作者逐处确认，正确的黑字保持原样。** PDF 展示阅读效果，Git 记录改写、删除和漏标，两个模型分别核查引用。
 
-[安装](#安装) · [试写一轮](#试写一轮) · [接入已有论文](#接入已有论文) · [引用核验](#引用核验) · [技能入口](skills/fish-writing/SKILL.md)
+[安装](#安装) · [自动协作](#自动协作) · [试写一轮](#试写一轮) · [接入已有论文](#接入已有论文) · [引用核验](#引用核验) · [技能入口](skills/fish-writing/SKILL.md)
 
 <p align="center">
   <img src="docs/review.png" width="570" alt="示例论文局部。首段末句、表注和结论前两句为绿色。其余已确认文字为黑色。">
@@ -20,16 +20,47 @@ cd fish-writing
 python3 install.py
 ```
 
-安装器只复制 [`skills/fish-writing`](skills/fish-writing) 到 `~/.agents/skills/fish-writing`，遇到同名目录会停止。这个位置可供 [Codex](https://developers.openai.com/codex/skills/) 和 [Gemini CLI](https://geminicli.com/docs/cli/skills/) 读取。如需自定义位置，可用 `python3 install.py --skills-dir ~/.codex/skills`。Windows 可用 `py -3` 替代 `python3`。在新会话中启用技能。
+上面的命令安装到 Codex 的 `~/.agents/skills/fish-writing`。如需旧版位置，可改用 `python3 install.py --skills-dir ~/.codex/skills`。再执行以下命令接入 **Antigravity**。
 
-在 Codex 中输入 `$fish-writing` 和任务。在 Gemini CLI 中点名 `fish-writing`。只有网页聊天时，使用[写入和复核提示词](skills/fish-writing/references/review.md)交接相同版本的材料。技能不自动登录、启动其他模型或上传稿件。
+```sh
+python3 install.py --antigravity
+SKILL="$HOME/.gemini/config/skills/fish-writing"
+python3 "$SKILL/scripts/auto.py" doctor
+```
+
+[Antigravity 桌面端和 CLI](https://antigravity.google/docs/skills/) 共享 `~/.gemini/config/skills`。已安装旧版的用户先更新仓库，在原安装命令后加 `--update`。安装器会把上一版移至技能目录外的 `fish-writing-backups`。Windows 可用 `py -3` 替代 `python3`。
+
+自动协作使用 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) 的 `agy` 和 [Codex CLI](https://developers.openai.com/codex/cli/) 的 `codex`，沿用各自的登录。首次登录可用 `agy login` 和 `codex login`。全量扫描还需 [Hallucinator CLI](https://github.com/gianlucasb/hallucinator/releases)。安装技能本身不会发送稿件。
+
+## 自动协作
+
+在 Antigravity 的新会话中输入下面的任务。用 Codex 时将开头换成 `$fish-writing`。
+
+> /fish-writing 用 Antigravity 的 Gemini 和 GPT 往返审稿两轮，重点看表 1 和结论。再独立核对每处引用，用 Hallucinator 扫描书目。给我累计修订建议和仍有分歧的引用，先别改原稿。
+
+也可在已经编译的论文根目录直接运行。把下面的文件名换成实际路径，章节文件逐个追加 `--source`。
+
+```sh
+python3 "$SKILL/scripts/auto.py" review audit/review-01 --rounds 2 \
+  --source main.tex --bib refs.bib --focus "检查论证和表 1 的数值"
+
+python3 "$SKILL/scripts/auto.py" audit audit/refs-01 \
+  --source main.tex --aux main.aux --bbl main.bbl --bib refs.bib
+```
+
+| 任务 | 自动执行的步骤 | 查看结果 |
+| --- | --- | --- |
+| 审稿 | Gemini 提意见，GPT 给出标绿提案。Gemini 复查提案，GPT 汇总修订。 | `audit/review-01/REPORT.md` 和每轮原文 |
+| 引用 | 双方隔离、并行核对原文。Hallucinator 扫描后按 DOI 匹配。 | `audit/refs-01/REPORT.md` 和三份证据表 |
+
+脚本保持论文只读。往返意见自动传递，作者保留去绿决定权。核查资料不足时保留待查。运行会把选定文本及整份指定书目发给两个模型，审稿还会发送写作指南和论证图。扫描器会向外部数据库查询书目。用 `--dry-run` 在本地预览范围。[查看调用次数、可选原文证据、隐私和错误处理](skills/fish-writing/references/automation.md)
 
 ## 试写一轮
 
 在一个空闲目录中运行下面的命令。需要 Tectonic，或按[本地编译指南](skills/fish-writing/references/local-latex.md)换成项目使用的 `latexmk` 命令。以下示例采用 Bash 或 Zsh。
 
 ```sh
-SKILL="$HOME/.agents/skills/fish-writing"
+SKILL="$HOME/.gemini/config/skills/fish-writing"
 python3 "$SKILL/scripts/init.py" --demo fish-demo
 cd fish-demo
 tectonic --untrusted --synctex --keep-intermediates --keep-logs main.tex
@@ -70,16 +101,9 @@ python3 "$SKILL/scripts/green.py" check main.tex fish-review.tex
 
 ## 引用核验
 
-从最新编译的 `.aux` 和 `.bbl` 提取实际引用键。把同一份引用清单、必要上下文和各自的空白核查表分别交给 Gemini 和 GPT。两者独立查证「这篇文献是否存在」和「原文能否支持此处的论断」。用 [Hallucinator](https://github.com/gianlucasb/hallucinator) 再扫一遍，按键核对漏项、冲突和误报。
+优先运行上面的 `auto.py audit`。它从最新编译的 `.aux` 和 `.bbl` 提取引用键，分别查证「这篇文献是否存在」和「原文能否支持此处的论断」。即使 DOI 一致，证据中的章节号和页码冲突也会提示复查。
 
-```sh
-python3 "$SKILL/scripts/citations.py" prepare audit/round1 \
-  --aux main.aux --bbl main.bbl --bib refs.bib --source main.tex
-# 两份独立核查表、扫描表和原始报告就绪后再运行
-python3 "$SKILL/scripts/citations.py" check audit/round1
-```
-
-[逐条核验指南](skills/fish-writing/references/citations.md)包含可复制的核查任务、扫描命令、字段含义和复核标准。检查脚本在本地运行，只核对记录与覆盖。模型缺席、扫描缺失、作品标识冲突或输入文件变化都要如实报告。
+[逐条核验指南](skills/fish-writing/references/citations.md)说明证据标准、工具误报处理，以及无法调用外部模型时的离线建表流程。可用 `python3 "$SKILL/scripts/citations.py" check audit/refs-01` 重新检查记录与覆盖情况。
 
 <details>
 <summary>示例里一次真实的扫描误报</summary>

@@ -98,10 +98,11 @@ def inventory(args):
     return {"keys": sorted(requested | printed), "sha256": hashes}
 
 
-def prepare(args):
-    manifest = inventory(args)
+def prepare(args, manifest=None):
+    if manifest is None:
+        manifest = inventory(args)
     folder = args.directory
-    folder.mkdir(parents=True, exist_ok=False)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     keys = manifest["keys"]
     (folder / "keys.txt").write_text("".join(k + "\n" for k in keys), encoding="utf-8")
@@ -126,13 +127,28 @@ def ledger(path, keys, issues):
             key, status, work_id, evidence, notes = (field.strip() for field in row)
             if key in rows or key not in keys:
                 issues.append(f"{path.name}: duplicate or unexpected key {key!r}")
-            rows[key] = work_id
+            rows[key] = (work_id, notes)
             ok = status == "verified" or (path.stem == "scan" and status == "resolved")
             if not (ok and work_id and evidence and notes):
                 issues.append(f"{path.name}: {key}: {status!r} or incomplete evidence")
     for key in sorted(keys - rows.keys()):
         issues.append(f"{path.name}: missing {key}")
     return rows
+
+
+def conflicting_locations(first, second):
+    """Flag disjoint numeric locators. Different pagination can be legitimate."""
+    def locator(notes):
+        parts = notes.split(" | ", 4)
+        return parts[3] if len(parts) == 5 and parts[0] in ("gemini", "gpt") else notes
+
+    for pattern in (r"(?:\bsec(?:tion)?s?\.?|§)\s*(\d+)|第\s*(\d+)\s*节",
+                    r"\b(?:pp?|pages?)\.?\s*(\d+)|第\s*(\d+)\s*页"):
+        a, b = [{x or y for x, y in re.findall(pattern, locator(notes), re.I)}
+                for notes in (first, second)]
+        if a and b and a.isdisjoint(b):
+            return True
+    return False
 
 
 def check(args):
@@ -154,9 +170,12 @@ def check(args):
         issues.append("Missing raw scan report: hallucinator.txt")
     ledgers = [ledger(folder / f"{name}.tsv", keys, issues) for name in LEDGERS]
     for key in sorted(keys):
-        ids = {rows.get(key) for rows in ledgers} - {"", None}
+        ids = {rows[key][0] for rows in ledgers if key in rows} - {""}
         if len(ids) > 1:
             issues.append(f"{key}: conflicting work_id: {sorted(ids)}")
+        if all(key in rows for rows in ledgers[:2]) and conflicting_locations(
+                ledgers[0][key][1], ledgers[1][key][1]):
+            issues.append(f"{key}: conflicting source locations. Check the primary text.")
     for issue in issues:
         print(issue, file=sys.stderr)
     print(f"{len(keys)} keys, {len(issues)} ledger issues. Evidence requires human review.")

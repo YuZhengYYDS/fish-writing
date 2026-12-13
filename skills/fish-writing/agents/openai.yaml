@@ -1,4 +1,4 @@
 interface:
   display_name: "fish-writing"
-  short_description: "用 Gemini 与 GPT 协作写 LaTeX 论文，逐处审阅绿字并核查引用"
-  default_prompt: "请用 $fish-writing 梳理这篇论文的论证，按写作指南标绿修订，编译后给我审阅清单。"
+  short_description: "用 Antigravity 的 Gemini 与 GPT 往返审稿，标绿修订并独立核查引用"
+  default_prompt: "请用 $fish-writing 让 Antigravity 的 Gemini 和 GPT 自动往返审稿两轮，再独立核查引用，汇总提案与分歧。"
