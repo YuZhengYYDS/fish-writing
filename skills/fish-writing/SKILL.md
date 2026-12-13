@@ -13,9 +13,9 @@ description: 在 LaTeX 论文仓库中协作写作和逐轮审稿。用于 Antig
 
 当用户要求双模型来回审稿、独立核查引用或免手动交接时，读[自动协作指南](references/automation.md)。使用 Antigravity 的 `agy` 调用 Gemini，使用 `codex exec` 调用 GPT。按任务运行下列步骤，自己选择本轮新目录和文件，直接处理输出，无需让用户在模型间复制内容。
 
-1. 首次使用或连接异常时运行 `python3 "$SKILL/scripts/auto.py" doctor`。识别主文、各章节与补充材料。只选取授权交给两方的文件。指定的整份书目都会发出，必要时先提取允许发送的条目。
-2. 审稿前完成下文的规则与论证准备。运行 `python3 "$SKILL/scripts/auto.py" review audit/review-01 --source main.tex --rounds 2`，多文件重复 `--source`。依任务添加 `--focus`、`--bib`。读 `REPORT.md` 和各轮记录，核实建议。只审稿时不回写。要求改稿时由当前助手按下文标绿、编译、检查差异，作者保留最终决定权。
-3. 独立核查时编译最新版本，运行 `python3 "$SKILL/scripts/auto.py" audit audit/refs-01 --source main.tex --aux main.aux --bbl main.bbl --bib refs.bib`。按实际范围重复各输入参数。保持双方盲查，不发送历轮意见。自动读取三表和原始证据，优先自行查明冲突。材料不足时尽可能取得可分享的原文片段，用 `--evidence` 在新目录复核。仍有未决项则按键列出原因。
+1. 首次使用或连接异常时运行 `python3 "$SKILL/scripts/auto.py" doctor`。识别主文、各章节与补充材料。只选取授权交给两方的文件。审稿使用全文，引用核查按批选取材料。解析有歧义时可能发送完整输入，先移除未授权内容。
+2. 审稿前完成下文的规则与论证准备。运行 `python3 "$SKILL/scripts/auto.py" review audit/review-01 --source main.tex --rounds 2 --until-clear`，多文件重复 `--source`。未指定轮数时，双方同轮明确确认无遗留问题即可提前结束。用户要求固定轮数时去掉 `--until-clear` 并按指定轮数运行。依任务添加 `--focus`、`--bib`。读 `REPORT.md` 和各轮记录，逐条核实引文定位与依据，无法唯一定位的改动不得直接套用。只审稿时不回写。要求改稿时由当前助手按下文标绿、编译、检查差异，作者保留最终决定权。
+3. 独立核查时编译最新版本，运行 `python3 "$SKILL/scripts/auto.py" audit audit/refs-01 --source main.tex --aux main.aux --bbl main.bbl --bib refs.bib`。按实际范围重复各输入参数。多批核查优先选取相关段落和书目，单批核查保留正文全文。需要跨章节推理或用户指定全文核查时加 `--full-context`。保持双方盲查，不发送历轮意见。自动读取三表和原始证据，优先自行查明冲突。材料不足时尽可能取得可分享的原文片段，写清原文 URL 或 DOI、出处和页码，再用 `--evidence` 在新目录复核。仍有未决项则按键列出原因。
 4. 任何一方失败都不能代填或自称已完成双审。保留已有结果，说明具体失败环节。只在用户要求手动协作或无法使用自动流程时采用下文的手动交接说明。
 
 ## 先定规则与论证

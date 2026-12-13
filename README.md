@@ -53,7 +53,13 @@ python3 "$SKILL/scripts/auto.py" audit audit/refs-01 \
 | 审稿 | Gemini 提意见，GPT 给出标绿提案。Gemini 复查提案，GPT 汇总修订。 | `audit/review-01/REPORT.md` 和每轮原文 |
 | 引用 | 双方隔离、并行核对原文。Hallucinator 扫描后按 DOI 匹配。 | `audit/refs-01/REPORT.md` 和三份证据表 |
 
-脚本保持论文只读。往返意见自动传递，作者保留去绿决定权。核查资料不足时保留待查。运行会把选定文本及整份指定书目发给两个模型，审稿还会发送写作指南和论证图。扫描器会向外部数据库查询书目。用 `--dry-run` 在本地预览范围。[查看调用次数、可选原文证据、隐私和错误处理](skills/fish-writing/references/automation.md)
+脚本保持论文只读，作者保留去绿决定权。审稿发送选定文本、书目、指南和论证图。引用核查默认按批发送相关段落和书目，保留每处引用与对应依赖。解析不明确时可能发送完整输入。扫描器会查询外部数据库。请只提供授权范围内的文件。
+
+- 审稿时加 `--until-clear`，双方在同一轮都确认没有遗留问题后可提前结束。要求固定轮数时省略此项。
+- 核查时加 `--dry-run`，先在本地查看请求次数和输入字节数。需要跨章节核对时加 `--full-context`。
+- 同一篇文献被引用多次时，逐个核对正文行号、作品标识和证据出处。无法对上原文的条目留在报告的待核清单里。
+
+[查看调用次数、可选原文证据、隐私和错误处理](skills/fish-writing/references/automation.md)
 
 ## 试写一轮
 
@@ -115,3 +121,5 @@ python3 "$SKILL/scripts/green.py" check main.tex fish-review.tex
 ## 测试
 
 在仓库根目录运行 `python3 -m unittest discover -s tests -v`。核心脚本只依赖 Python 标准库，差异检查需要 Git。安装 `PyMuPDF>=1.24.3` 后可一并运行可选的 PDF 测试。测试不调用外部模型或文献数据库。
+
+用 `python3 benchmarks/audit.py` 可在本地重复测量 60 条引用、120 个引用位置的输入大小与模拟调度耗时。可加 `--repo <旧版本目录>` 对照。脚本使用固定的模拟响应延迟，不代表线上模型速度，也不测量学术判断正确率。

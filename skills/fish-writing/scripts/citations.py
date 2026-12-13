@@ -136,17 +136,27 @@ def ledger(path, keys, issues):
     return rows
 
 
+def _ranges(text, section):
+    """Compare numeric intervals without expanding page spans into large lists."""
+    number = r"[0-9]{1,8}(?:\.[0-9]{1,8})*" if section else r"[0-9]{1,8}"
+    label, suffix = (r"(?:\bsec(?:tion)?s?\.?|§+)", "节") if section else (r"\b(?:pp?|pages?)\.?", "页")
+    span = number + r"(?:\s*(?:[-–—]+|至|to)\s*" + number + r")?"
+    pattern = label + r"\s*(" + span + r")|(?:第\s*)?(" + span + r")\s*" + suffix
+    for match in re.finditer(pattern, text, re.I):
+        points = [tuple(map(int, point.split("."))) for point in re.findall(number, match[1] or match[2])]
+        # A broad reference to Section 2 is compatible with Section 2.1.
+        yield points[0], points[-1] + (float("inf"),)
+
+
 def conflicting_locations(first, second):
     """Flag disjoint numeric locators. Different pagination can be legitimate."""
     def locator(notes):
         parts = notes.split(" | ", 4)
         return parts[3] if len(parts) == 5 and parts[0] in ("gemini", "gpt") else notes
 
-    for pattern in (r"(?:\bsec(?:tion)?s?\.?|§)\s*(\d+)|第\s*(\d+)\s*节",
-                    r"\b(?:pp?|pages?)\.?\s*(\d+)|第\s*(\d+)\s*页"):
-        a, b = [{x or y for x, y in re.findall(pattern, locator(notes), re.I)}
-                for notes in (first, second)]
-        if a and b and a.isdisjoint(b):
+    for section in (True, False):
+        a, b = [list(_ranges(locator(notes), section)) for notes in (first, second)]
+        if a and b and not any(x <= v and u <= y for x, y in a for u, v in b):
             return True
     return False
 

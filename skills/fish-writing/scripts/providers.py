@@ -59,6 +59,22 @@ def gemini_model(agy, requested=None):
     raise RuntimeError("No Gemini model listed. Check agy login --status and agy models.")
 
 
+def visited_urls(data):
+    """Keep URL fields only, never the user's search terms, snippets or full trace."""
+    urls = set()
+    if isinstance(data, list):
+        for value in data:
+            urls.update(visited_urls(value))
+    elif isinstance(data, dict):
+        for field, value in data.items():
+            if field.lower() in ("url", "uri", "source_url") and isinstance(value, str):
+                if value.startswith("https://"):
+                    urls.add(value)
+            elif isinstance(value, (dict, list)):
+                urls.update(visited_urls(value))
+    return urls
+
+
 def antigravity(binary, model, prompt, tmp, timeout, audit):
     denied = ["command(*)", "write_file(*)", "read_file(*)", "mcp(*)",
               "execute_url(*)", "download_url(*)"]
@@ -77,8 +93,9 @@ def antigravity(binary, model, prompt, tmp, timeout, audit):
         if selected != [model] or len(results) != 1 or results[0]["status"] != "SUCCESS":
             raise RuntimeError("agy did not confirm the requested model and a successful turn")
         steps = [event["step_update"] for event in events if event.get("event") == "step_update"]
-        lookup = any(s.get("state") == "DONE" and s.get("tool_name") in
-                     {"search_web", "read_url_content"} for s in steps)
+        lookup = visited_urls([s.get("tool_info") for s in steps
+                               if s.get("state") == "DONE" and not s.get("error") and
+                               s.get("tool_name") in {"search_web", "read_url_content"}])
         return results[0]["response"], lookup
     except (AttributeError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError("Invalid agy stream. Check agy --version.") from exc
@@ -101,8 +118,17 @@ def codex(binary, model, prompt, tmp, timeout, audit):
     if not output.is_file() or output.is_symlink():
         raise RuntimeError("Codex did not return a final response")
     try:
-        lookup = any(e.get("type") == "item.completed" and e.get("item", {}).get("type") == "web_search"
-                     for e in (json.loads(line) for line in events.splitlines() if line.strip()))
+        lookup = set()
+        for line in events.splitlines():
+            event = json.loads(line) if line.strip() else {}
+            item = event.get("item", {})
+            if (event.get("type") != "item.completed" or item.get("type") != "web_search"
+                    or item.get("error") or item.get("status") in ("failed", "incomplete")):
+                continue
+            lookup.update(visited_urls(item.get("results")))
+            action = item.get("action") or {}
+            if action.get("type") in ("open_page", "find_in_page") and not action.get("error"):
+                lookup.update(visited_urls({"url": action.get("url")}))
     except (ValueError, AttributeError) as exc:
         raise RuntimeError("Invalid Codex event stream") from exc
     return output.read_text(encoding="utf-8"), lookup
@@ -117,7 +143,6 @@ class Pair:
             raise ValueError("Choose a GPT model for --gpt-model")
         self.timeout = args.timeout
         self.audit = args.command == "audit"
-        self.evidence = bool(getattr(args, "evidence", []))
         self.errors = []
 
     def __call__(self, role, prompt):
@@ -133,7 +158,7 @@ class Pair:
                 if not isinstance(reply, str) or not reply.strip():
                     raise RuntimeError(f"{role} returned no text")
                 if self.audit:
-                    return reply.strip(), lookup or self.evidence
+                    return reply.strip(), lookup
                 return reply.strip()
         except (RuntimeError, OSError, UnicodeError) as exc:
             self.errors.append(role)

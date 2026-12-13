@@ -6,52 +6,18 @@ import datetime
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
+from bib_index import doi, records
 from citations import COLUMNS
 
 
-def doi(value):
-    value = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value.strip().lower())
-    return value if re.fullmatch(r"10\.\d{4,9}/[-._;()/:a-z0-9]+", value) else None
-
-
 def entries(text):
-    """Read literal, top-level DOI fields only. Never expand macros or guess from titles."""
-    start = re.compile(r"@(\w+)\s*([{(])|%[^\n]*")
-    token = re.compile(r'\\.|[{},"]|\)')
-    pos, pairs = 0, []
-    while match := start.search(text, pos):
-        pos = match.end()
-        if not match[1]:
-            continue
-        stop = "}" if match[2] == "{" else ")"
-        depth, quoted, fields = 0, False, []
-        for part in token.finditer(text, pos):
-            char = part[0]
-            if depth == 0 and char == '"':
-                quoted = not quoted
-            elif depth == 0 and not quoted and char in (",", stop):
-                fields.append(text[pos:part.start()].strip())
-                pos = part.end()
-                if char == stop:
-                    break
-            elif char == "{":
-                depth += 1
-            elif char == "}":
-                depth -= 1
-        else:
-            return []  # Ambiguous entry boundaries make this input unsafe to map.
-        if match[1].lower() in {"comment", "preamble", "string"}:
-            continue
-        values = [f for f in fields[1:] if re.match(r"doi\s*=", f, re.I)]
-        literal = None
-        if len(values) == 1:
-            literal = re.fullmatch(r'doi\s*=\s*(?:\{([^{}]*)\}|"([^"]*)")', values[0], re.I)
-        pairs.append((fields[0], doi(literal[1] or literal[2] or "") if literal else None))
-    return pairs
+    try:
+        return [(r.key, r.identifier) for r in records(text) if r.key]
+    except ValueError:
+        return []  # Unsupported BibTeX cannot be mapped safely.
 
 
 def _run(folder, bibs, executable, timeout):

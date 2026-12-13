@@ -4,11 +4,14 @@ import csv
 import io
 import json
 import re
+import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
+from threading import Event
 from urllib.parse import unquote, urlsplit
 
+from audit_inputs import url_target
 from citations import COLUMNS
 
 
@@ -33,11 +36,16 @@ if no DOI, or a stable publisher URL if neither. Evidence must be a single offic
 HTTPS URL you consulted, preferably a direct link to the primary full text.
 For arXiv IDs use the corresponding versioned arxiv.org/pdf/ or /abs/ URL.
 When work_id is a URL, repeat the exact same URL in evidence.
-In claim identify each manuscript location and claim.
+In claim address EVERY occurrence in locations. Copy the exact file:line marker
+for each occurrence, including repetitions, then state what it claims. Keep
+original source locators in pinpoint, separate from manuscript line numbers.
+Use the precise HTTPS URL returned by a tool or identified in the supplied original.
+If an excerpt lacks context for a claim, return pending. Never infer a passage.
 In pinpoint give the exact numbered source page or section for every claim,
 e.g. "p. 4, Table 1" or "Section 2.1", using Arabic numerals. In notes
 summarize metadata and explain exactly how the source supports each assertion.
-Use the manuscript language for prose. Return no markup.
+Use the manuscript language. Be concise. Do not repeat long titles or lists of authors.
+Return no markup.
 """
 
 
@@ -76,7 +84,7 @@ PINPOINT = re.compile(r"(?:\b(?:pp?|pages?|sec(?:tion)?s?)\.?|§+|[页章节])\s
                       r"|\d+(?:\.\d+)*\s*[页章节]", re.I)
 
 
-def parse(raw, keys, role):
+def parse(raw, keys, role, plan=None, lookup=()):
     """Only a unique, well-formed record for a requested key may update its row."""
     try:
         data = json.loads(re.sub(r"^```(?:json)?|```$", "", raw.strip()))
@@ -107,7 +115,12 @@ def parse(raw, keys, role):
                                          and not missing.intersection({claim.lower(), notes.lower()})):
             yield [key, "pending", "", "", "Incomplete evidence. See raw response."]
             continue
-        detail = " | ".join(part for part in (role, date.today().isoformat(), claim, pinpoint, notes) if part)
+        if status == "verified" and plan is not None:
+            problem = plan.problem(key, work, url, claim, lookup)
+            if problem:
+                status, notes = "pending", problem + " " + notes
+        detail = " | ".join(part.replace(" | ", " / ") for part in
+                            (role, date.today().isoformat(), claim, pinpoint, notes))
         yield [key, status, work, url, detail]
 
 
@@ -119,7 +132,26 @@ def table(rows):
     return stream.getvalue().encode("utf-8")
 
 
-def run(folder: Path, material: str, ask, batch_size: int = 5) -> None:
+def prompt_for(batch, material, plan=None):
+    payload = plan.packet(batch) if plan is not None else material
+    return TASK + "\nRequested keys: " + json.dumps(batch) + "\nMaterial:\n" + payload
+
+
+def flag_reused_evidence(rows):
+    """One publisher URL cannot establish the identity of two distinct works."""
+    by_url = {}
+    for ledger in rows.values():
+        for row in ledger:
+            if row[1] == "verified":
+                by_url.setdefault(url_target(row[3]), []).append(row)
+    for group in by_url.values():
+        if len({row[2] for row in group}) > 1:
+            for row in group:
+                row[1] = "pending"
+                row[4] += " | Same evidence URL used for different work IDs."
+
+
+def run(folder: Path, material: str, ask, batch_size: int = 5, plan=None) -> None:
     """Call ask(role, prompt) in fresh, separate sessions. Never pass responses back."""
     if type(batch_size) is not int or batch_size < 1 or not material.strip():
         raise ValueError("Expected manuscript material and a positive integer batch size")
@@ -136,39 +168,52 @@ def run(folder: Path, material: str, ask, batch_size: int = 5) -> None:
             raise ValueError(f"Expected a fresh ledger: {path}")
     raw_dir = folder / "model-responses"
     raw_dir.mkdir(mode=0o700)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    stop = Event()
+
+    def save(role):
+        path = ledgers[role]
+        updated = table(rows[role])
+        if updated == previous[role]:
+            return
+        temp = raw_dir / f"{role}.tmp"
+        temp.write_bytes(updated)
+        if path.is_symlink() or path.read_bytes() != previous[role]:
+            raise ValueError(f"Ledger changed during verification: {path}")
+        temp.replace(path)
+        previous[role] = updated
+
+    def review(role):
+        # Each reviewer handles one batch at a time, independent of the other one's latency.
         for number, start in enumerate(range(0, len(keys), batch_size), 1):
+            if stop.is_set():
+                return
             batch = keys[start:start + batch_size]
-            prompt = TASK + "\nRequested keys: " + json.dumps(batch) + "\nMaterial:\n" + material
-            futures = {pool.submit(ask, role, prompt): role for role in ledgers}
+            prompt = prompt_for(batch, material, plan)
+            print(f"{role} {start + 1}–{start + len(batch)}/{len(keys)}", file=sys.stderr, flush=True)
+            try:
+                raw = ask(role, prompt)
+                lookup = ()
+                if isinstance(raw, tuple):
+                    raw, lookup = raw
+                if not isinstance(raw, str):
+                    raise RuntimeError("No model text")
+            except (RuntimeError, OSError):
+                results = [[key, "pending", "", "", f"{role} request failed"] for key in batch]
+            else:
+                with (raw_dir / f"{role}-{number:03d}.txt").open("x", encoding="utf-8") as stream:
+                    stream.write(raw)
+                results = list(parse(raw, batch, role, plan, lookup))
+            rows[role][start:start + len(batch)] = results
+            save(role)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(review, role) for role in ledgers]
+        try:
             for future in as_completed(futures):
-                role = futures[future]
-                path = ledgers[role]
-                try:
-                    raw = future.result()
-                    # Live providers include a batch-level signal for a completed
-                    # lookup or supplied original text. Keep the raw reply either way.
-                    observed = True
-                    if isinstance(raw, tuple):
-                        raw, observed = raw
-                    if not isinstance(raw, str):
-                        raise RuntimeError("No model text")
-                except (RuntimeError, OSError):
-                    results = [[key, "pending", "", "", f"{role} request failed"] for key in batch]
-                else:
-                    with (raw_dir / f"{role}-{number:03d}.txt").open("x", encoding="utf-8") as stream:
-                        stream.write(raw)
-                    results = list(parse(raw, batch, role))
-                    if not observed:
-                        for row in results:
-                            if row[1] == "verified":
-                                row[1] = "pending"
-                                row[4] += " | No observed web lookup or supplied original."
-                rows[role][start:start + len(batch)] = results
-                updated = table(rows[role])
-                temp = raw_dir / f"{role}.tmp"
-                temp.write_bytes(updated)
-                if path.is_symlink() or path.read_bytes() != previous[role]:
-                    raise ValueError(f"Ledger changed during verification: {path}")
-                temp.replace(path)
-                previous[role] = updated
+                future.result()
+        finally:
+            stop.set()
+    # Compare only after both independent reviewers have finished all batches.
+    flag_reused_evidence(rows)
+    for role in ledgers:
+        save(role)

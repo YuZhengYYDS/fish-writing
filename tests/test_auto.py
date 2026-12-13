@@ -18,10 +18,26 @@ import providers
 
 
 class Providers(unittest.TestCase):
+    def test_codex_completed_targets_only(self):
+        def event(action, suffix, **extra):
+            target = "https://publisher.example/" + suffix
+            item = {"type": "web_search", "action": {"type": action, "url": target}, **extra}
+            return json.dumps({"type": "item.completed", "item": item})
+
+        events = "\n".join([event("open_page", "article"), event("find_in_page", "full"),
+                            event("search", "query"), event("open_page", "error", error="denied"),
+                            event("open_page", "failed", status="failed")])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(providers, "execute", return_value=events):
+            (Path(tmp) / "reply.txt").write_text("answer")
+            _, urls = providers.codex("codex", None, "prompt", tmp, 60, True)
+        self.assertEqual(urls, {"https://publisher.example/article", "https://publisher.example/full"})
+
     def test_agy_single_turn(self):
         init = {"event": "init", "init": {"model": "gemini-test"}}
         done = {"event": "result", "result": {"status": "SUCCESS", "response": "answer"}}
-        tool = {"event": "step_update", "step_update": {"tool_name": "search_web", "state": "DONE"}}
+        url = "https://publisher.example/article/1"
+        tool = {"event": "step_update", "step_update": {"state": "DONE", "tool_name": "read_url_content",
+                                                       "tool_info": {"parameters": {"url": url}}}}
 
         def run(*events):
             with patch.object(providers, "execute", return_value="\n".join(map(json.dumps, events))) as proc:
@@ -33,8 +49,10 @@ class Providers(unittest.TestCase):
                 self.assertNotIn("--continue", cmd)
                 return value
 
-        self.assertEqual(run(init, tool, done), ("answer", True))
-        self.assertEqual(run(init, done), ("answer", False))
+        self.assertEqual(run(init, tool, done), ("answer", {url}))
+        self.assertEqual(run(init, done), ("answer", set()))
+        tool["step_update"]["state"] = "FAILED"
+        self.assertEqual(run(init, tool, done), ("answer", set()))
         for events in ((done,), (init, done, done), (init, {"event": "result", "result": {"status": "ERROR"}})):
             with self.assertRaises(RuntimeError):
                 run(*events)
@@ -52,6 +70,11 @@ class Providers(unittest.TestCase):
         self.assertTrue(citations.conflicting_locations(a, b))
         self.assertFalse(citations.conflicting_locations(a, b.replace("Section 1", "Section 2")))
         self.assertTrue(citations.conflicting_locations("第 3 页", "第 4 页"))
+        self.assertTrue(citations.conflicting_locations("Sec. 2.1", "第 2.3 节"))
+        self.assertFalse(citations.conflicting_locations("Section 2", "§2.3"))
+        self.assertFalse(citations.conflicting_locations("pp. 10–13", "p. 12"))
+        self.assertFalse(citations.conflicting_locations("第 10 至 13 页", "p. 13"))
+        self.assertTrue(citations.conflicting_locations("pp. 10--13", "p. 14"))
 
 
 # Stand-in executables read the real CLI arguments and stdin. No Internet required.
@@ -80,7 +103,7 @@ else:
     if audit:
         assert "SECRET_REVIEW" not in prompt
         reply = json.dumps({"results":[{"key":"A","status":"verified","work_id":"doi:10.1234/abc",
-            "evidence":"https://doi.org/10.1234/abc","claim":"Section 3","original_inspected":True,
+            "evidence":"https://doi.org/10.1234/abc","claim":"main.tex:1 ranking","original_inspected":True,
             "pinpoint":"Section 2","notes":"SECRET_REVIEW checked"}]})
     elif cmd == "agy":
         reply = "CRITIQUE"
@@ -92,13 +115,15 @@ else:
             Path(os.environ["EDIT_BIB"]).write_text("PRIVATE_NEIGHBOR")
         print(json.dumps({"event":"init","init":{"model":"gemini-4-test"}}))
         if not os.getenv("NO_LOOKUP"):
-            print(json.dumps({"event":"step_update","step_update":{"state":"DONE","tool_name":"search_web"}}))
+            print(json.dumps({"event":"step_update","step_update":{"state":"DONE","tool_name":"read_url_content",
+                  "tool_info":{"parameters":{"url":"https://doi.org/10.1234/abc"}}}}))
         print(json.dumps({"event":"result","result":{"status":"SUCCESS","response":reply}}))
     else:
         assert "--ephemeral" in args and "read-only" in args and "shell_tool" in args
         assert ("--search" in args) == audit
         Path(args[args.index("--output-last-message")+1]).write_text(reply)
-        print(json.dumps({"type":"item.completed","item":{"type":"web_search"}}))
+        print(json.dumps({"type":"item.completed","item":{"type":"web_search",
+                          "results":[{"url":"https://doi.org/10.1234/abc"}]}}))
 '''
 
 
@@ -113,8 +138,9 @@ class EndToEnd(unittest.TestCase):
             exe = self.root / name
             exe.write_text(FAKE, encoding="utf-8")
             exe.chmod(0o700)
-        for name in ("WRITING_GUIDE.md", "PAPER_MAP.md", "main.tex"):
+        for name in ("WRITING_GUIDE.md", "PAPER_MAP.md"):
             (self.root / name).write_text("TEST_SOURCE")
+        (self.root / "main.tex").write_text(r"TEST_SOURCE \cite{A}")
         (self.root / "ignored.tex").write_text("PRIVATE_NEIGHBOR")
         (self.root / "main.aux").write_text(r"\citation{A}")
         (self.root / "refs.bib").write_text("@book{A,title={TEST_SOURCE},doi={10.1234/abc}}")
@@ -137,7 +163,7 @@ class EndToEnd(unittest.TestCase):
         self.cli("review", "first", "--source", "main.tex", script=installed / "scripts/auto.py")
         self.assertIn("PROPOSAL", (self.root / "first/REPORT.md").read_text())
         self.assertEqual(len(list((self.root / "first").glob("round-*.md"))), 4)
-        self.assertEqual((self.root / "main.tex").read_text(), "TEST_SOURCE")
+        self.assertEqual((self.root / "main.tex").read_text(), r"TEST_SOURCE \cite{A}")
 
     def test_dry_run_and_independent_records(self):
         self.cli(*self.audit, "--dry-run")

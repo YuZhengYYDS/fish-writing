@@ -3,6 +3,7 @@ r"""Show edits outside \green marks in .tex files under the current directory.""
 
 import argparse
 import difflib
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -30,13 +31,26 @@ def outside(source):
     return [line.rstrip() for line in "".join(parts).splitlines() if line.strip()]
 
 
+def same_blob(data, oid):
+    # Compare raw bytes even if Git filters or an assume-unchanged flag hide edits.
+    digest = hashlib.new("sha1" if len(oid) == 40 else "sha256", usedforsecurity=False)
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest() == oid
+
+
 def review(base):
     # Restrict discovery to this subtree, even in a larger repository.
     revision = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip().decode()
-    tracked = git("ls-tree", "-rz", "--name-only", revision, "--", ".")
+    tracked = git("ls-tree", "-rz", revision, "--", ".")
     current = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
-    before = set(tracked.split(b"\0"))
-    names = sorted(name for name in before.union(current.split(b"\0")) if name.lower().endswith(b".tex"))
+    before = {}
+    for record in tracked.split(b"\0"):
+        if record:
+            header, name = record.split(b"\t", 1)
+            before[name] = header.split()[-1].decode("ascii")
+    paths = before.keys() | set(current.split(b"\0"))
+    names = sorted(name for name in paths if name.lower().endswith(b".tex"))
     if not names:
         raise ValueError("no .tex sources found in this Git directory")
     flagged = 0
@@ -44,19 +58,20 @@ def review(base):
         path = Path(os.fsdecode(raw))
         if path.is_symlink() or any(p.is_symlink() for p in path.parents):
             raise ValueError(f"{path}: review symlink manually")
-        if raw not in before and not path.exists():
+        exists = path.exists()
+        if raw not in before and not exists:
             continue
-        old = git("cat-file", "blob", f"{revision}:./{os.fsdecode(raw)}") if raw in before else b""
-        new = path.read_bytes() if path.exists() else b""
-        if old == new and raw in before and path.exists():
+        new = path.read_bytes() if exists else b""
+        if raw in before and exists and same_blob(new, before[raw]):
             continue
+        old = git("cat-file", "blob", before[raw]) if raw in before else b""
         try:
             left, right = outside(old.decode("utf-8-sig")), outside(new.decode("utf-8-sig"))
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
-        if left != right or raw not in before or not path.exists():
+        if left != right or raw not in before or not exists:
             flagged += 1
-            change = "new" if raw not in before else "deleted" if not path.exists() else "changed"
+            change = "new" if raw not in before else "deleted" if not exists else "changed"
             print(f"[{change}] {path}")
             for line in difflib.unified_diff(left, right, f"{base}/{path}", str(path), n=1, lineterm=""):
                 print(line)

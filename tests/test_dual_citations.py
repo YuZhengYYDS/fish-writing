@@ -75,6 +75,33 @@ class AuditTest(unittest.TestCase):
         self.assertEqual([r["status"] for r in self.read("gpt")], ["pending", "pending", "verified"])
         self.assertEqual([r["status"] for r in self.read("gemini")], ["verified", "mismatch", "pending"])
 
+    def test_reused_evidence_across_batches_is_not_verification(self):
+        url = "https://publisher.example/paper"
+
+        def ask(role, prompt):
+            if '["A", "B"]' in prompt:
+                return reply(dict(RESULT, evidence=url + "#one"), dict(RESULT, key="B"))
+            return reply(dict(RESULT, key="C", evidence=url + "#two", work_id="doi:10.1111/other"))
+
+        dual.run(self.audit, "content", ask, batch_size=2)
+        for role in ("gemini", "gpt"):
+            rows = self.read(role)
+            self.assertEqual([r["status"] for r in rows], ["pending", "verified", "pending"])
+            self.assertIn("different work IDs", rows[0]["notes"])
+
+    def test_one_reviewer_can_advance_without_waiting_for_the_other(self):
+        advanced = threading.Event()
+
+        def ask(role, prompt):
+            if role == "gemini" and '["A", "B"]' in prompt:
+                self.assertTrue(advanced.wait(3))
+            if role == "gpt" and '["C"]' in prompt:
+                advanced.set()
+            return reply()
+
+        dual.run(self.audit, "content", ask, batch_size=2)
+        self.assertTrue(advanced.is_set())
+
     def test_invalid_claims_stay_pending(self):
         bad = [dict(RESULT, **change) for change in
                (dict(evidence=""), dict(evidence="not a URL"), dict(work_id="doi:10.1234/xyz"),
